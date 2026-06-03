@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta name='viewport' content='width=device-width, initial-scale=1.0'>
+<style>
+body{background:black;color:#00ff88;font-family:monospace;padding:12px;}
+input,button{font-size:18px;margin:6px;}
+.panel{border:1px solid #00ff88;padding:14px;margin:10px;border-radius:10px;}
+</style>
+</head>
+<body>
+<h2>PA-30 Performance (Instant Final)</h2>
+
+<div class='panel'>
+Elevation <input id='e'><br>
+Altimeter <input id='a'><br>
+Temp °C <input id='t'><br>
+Weight lb <input id='w'><br>
+Headwind kt <input id='wind'><br>
+Density Alt ft <input id='da'><br>
+<button onclick='calc()'>CALCULATE</button>
+</div>
+
+<div class='panel' id='out'>Loading...</div>
+
+<script>
+function L(x,x0,x1,y0,y1){return y0+(y1-y0)*(x-x0)/(x1-x0);} 
+const T=[-20,0,20,30],W=[3000,3200,3400,3600],A=[0,1000,2000,3000,4000,5000,6000,7000,8000];
+
+let m={};
+let ready=false;
+
+async function init(){
+  try{
+    let res = await fetch('data.json');
+    let d = await res.json();
+
+    // robust mapping
+    m.togr = d.to_gr || d.togr;
+    m.to50 = d.to50;
+    m.acc  = d.accel || d.acc;
+    m.ldg  = d.ldg_gr || d.ldg;
+    m.ld50 = d.ld50;
+    m.se   = d.se_roc || d.se;
+
+    if(!m.togr || !m.to50 || !m.acc || !m.ldg || !m.ld50 || !m.se){
+      out.innerHTML = "ERROR: Data failed to load";
+      return;
+    }
+
+    ready=true;
+    out.innerHTML="Ready";
+  }catch(e){
+    out.innerHTML = "ERROR loading data";
+  }
+}
+
+init();
+
+function i1(x,g,v){for(let i=0;i<g.length-1;i++){if(x>=g[i]&&x<=g[i+1])return L(x,g[i],g[i+1],v[i],v[i+1]);}return v[v.length-1];}
+function i2(w,a,t){let v=[];for(let wi of W){v.push(i1(a,A,t[wi]));}return i1(w,W,v);} 
+
+function tempToPA(temp,pa,tab){let vals=[];for(let ti of T){vals.push(i1(pa,A,tab[ti][3600]));}return i1(temp,T,vals);} 
+function weightAdj(base,w,pa,tab){let r=i2(w,pa,tab)/i2(3600,pa,tab);return base*r;} 
+function windAdj(v,wind){return (wind>=0)?v*(1-wind*0.004):v*(1+Math.abs(wind)*0.01);} 
+function solve(tab,t,w,pa,wind){return windAdj(weightAdj(tempToPA(t,pa,tab),w,pa,tab),wind);} 
+
+const K={TOGR:0.972,TO50:0.965,ACC:1.045,LDG:0.978,LD50:0.970};
+function calibrateSE(r,da){return r*0.94*(1-da/50000);} 
+
+function calc(){
+  if(!ready){out.innerHTML="Still loading";return;}
+
+  let t=+tEl.value,e=+eEl.value,a=+aEl.value,w=+wEl.value,wind=+windEl.value,da=+daEl.value;
+  let pa=e+(29.92-a)*1000;
+
+  let togr=solve(m.togr,t,w,pa,wind)*K.TOGR;
+  let to50=solve(m.to50,t,w,pa,wind)*K.TO50;
+  let acc=solve(m.acc,t,w,pa,wind)*K.ACC;
+  let ldg=solve(m.ldg,t,w,pa,wind)*K.LDG;
+  let ld50=solve(m.ld50,t,w,pa,wind)*K.LD50;
+  let se=calibrateSE(i2(w,da,m.se),da);
+
+  out.innerHTML = `<b>TAKEOFF</b><br>
+  Ground Roll: ${togr.toFixed(0)} ft<br>
+  Over 50 ft: ${to50.toFixed(0)} ft<br>
+  Accelerate-Stop: ${acc.toFixed(0)} ft<br><br>
+  <b>LANDING</b><br>
+  Ground Roll: ${ldg.toFixed(0)} ft<br>
+  Over 50 ft: ${ld50.toFixed(0)} ft<br><br>
+  <b>SINGLE ENGINE</b><br>
+  ROC: ${se.toFixed(0)} ft/min`;
+}
+
+const tEl=document.getElementById('t'),eEl=document.getElementById('e'),aEl=document.getElementById('a'),wEl=document.getElementById('w'),windEl=document.getElementById('wind'),daEl=document.getElementById('da'),out=document.getElementById('out');
+</script>
+</body></html>
